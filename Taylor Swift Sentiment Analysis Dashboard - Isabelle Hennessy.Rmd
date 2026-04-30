@@ -1,0 +1,247 @@
+---
+title: "Taylor Swift Sentiment Analysis Dashboard"
+author: "Isabelle Hennessy"
+date: "2026-04-28"
+output: html_document
+---
+
+```{r setup, include=FALSE, warning=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(tidyverse)
+library(tidytext)
+library(ggwordcloud)
+library(ggplot2)
+library(patchwork)
+```
+
+### Data Entry and Cleaning
+```{r}
+lyrics <- read_csv("https://raw.githubusercontent.com/rfordatascience/tidytuesday/refs/heads/main/data/2020/2020-09-29/taylor_swift_lyrics.csv")
+charts <- read_csv("https://raw.githubusercontent.com/rfordatascience/tidytuesday/refs/heads/main/data/2020/2020-09-29/charts.csv")
+sales <- read_csv("https://raw.githubusercontent.com/rfordatascience/tidytuesday/refs/heads/main/data/2020/2020-09-29/sales.csv")
+
+albums <- c("Speak Now", "Lover")
+tidy_swift <- lyrics |>
+  filter(Album %in% albums)
+```
+
+
+This loaded in the data and I chose my albums.
+
+### Plot 1: Word Clouds (Speak Now)
+```{r}
+stopwords <- get_stopwords()
+
+tidy_swift_words <- tidy_swift |>
+  unnest_tokens(word, Lyrics) |>
+  anti_join(stopwords, by = "word")
+glimpse(tidy_swift_words)
+
+speak_now_pop_words <- tidy_swift_words |>
+  filter(Album == "Speak Now") |>
+  group_by(word) |>
+  summarize(N = n()) |>
+  arrange(desc(N)) |>
+  slice(1:30)
+
+speaknow_cloud <- ggplot(speak_now_pop_words, aes(label = word, size = N)) +
+  geom_text_wordcloud() +
+  scale_size_area(max_size = 15) +
+  labs(title = "Speak Now Word Cloud") +
+  theme_minimal()
+speaknow_cloud
+```
+
+This created my Speak Now word cloud for the top 30 words. 
+
+
+### Plot 2: Word Clouds (Lover)
+```{r}
+lover_pop_words <- tidy_swift_words |>
+  filter(Album == "Lover") |>
+  group_by(word) |>
+  summarize(N = n()) |>
+  arrange(desc(N)) |>
+  slice(1:30)
+
+lover_cloud <- ggplot(lover_pop_words, aes(label = word, size = N)) +
+  geom_text_wordcloud() +
+  scale_size_area(max_size = 15) +
+  labs(title = "Lover Word Cloud") +
+  theme_minimal()
+lover_cloud
+```
+
+
+This created my lover word cloud for the top 30 words. 
+
+### Sentiment Analysis
+```{r}
+bing <- get_sentiments("bing")
+
+sentiment_summary <- tidy_swift_words |>
+  inner_join(bing, by = "word") |>
+  count(Album, sentiment)
+
+sentiment_summary <- sentiment_summary |>
+  group_by(Album) |>
+  mutate(Prop = n / sum(n))
+```
+
+### Plot 3: Sentiment Graph
+```{r}
+sent_graph <- ggplot(sentiment_summary) +
+  geom_col(aes(x = Album, y = Prop, fill = sentiment)) +
+  scale_fill_brewer(palette = "Purples") +
+  coord_cartesian(expand=F) +
+  annotate("text", x=1, y=0.8, label="Negative\nWords", size = 8) +
+  annotate("text", x=2, y=0.3, label="Positive\nWords", size = 8) +
+  labs(title = "Sentiment Comparison: Speak Now vs Lover", 
+       subtitle = "Counts converted to proportions, similar results among albums", 
+       x = "Album", 
+       y = "Proportion of Words") +
+  theme_minimal() +
+  theme(legend.position = "none",
+        axis.text.x = element_text(size = 15))
+sent_graph
+```
+
+This is the sentiment analysis for the two Albums. They have similar distributions. 
+
+
+### Plot 4: Per Song Averages and Plot
+```{r}
+song_sentiment <- tidy_swift_words |>
+  inner_join(bing, by = "word") |>
+  count(Album, Title, sentiment) |>
+  pivot_wider(names_from = sentiment,
+              values_from = n,
+              values_fill = 0) |>
+  mutate(sentiment_score = positive - negative)
+
+song_sentiment_ranked <- song_sentiment |>
+  arrange(desc(sentiment_score))
+
+song_graph <- ggplot(song_sentiment_ranked, aes(x = reorder(Title, sentiment_score), y = sentiment_score, fill
+                                                = Album)) +
+  geom_col() +
+  scale_fill_manual(values = c("Lover" = "pink", "Speak Now" = "orchid")) +
+  coord_flip() +
+  facet_wrap(~Album, scales = "free_y") +
+  labs(
+    title = "Per-Song Sentiment (Speak Now and Lover)",
+    subtitle = "Speak Now and Lover have similar sentiment distribution",
+    x = "Song",
+    y = "Sentiment Score"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+song_graph
+```
+
+
+This computed the per song sentiment averages. They are similar but the top songs for Lover are much greater than Speak Now. 
+
+### Data Cleaning and fixing
+```{r}
+album_sentiment <- song_sentiment |>
+  group_by(Album) |>
+  summarise(avg_sentiment = mean(sentiment_score, na.rm = TRUE))
+
+album_sales <- sales |>
+  filter(country == "WW") |>
+  group_by(title) |>
+  summarise(total_sales = max(sales, na.rm = TRUE)) |>
+  rename(Album = title)
+
+album_charts <- charts |>
+  mutate(chart_position = as.numeric(chart_position)) |>
+  filter(!is.na(chart_position)) |>
+  group_by(title) |>
+  summarise(avg_chart_position = mean(chart_position)) |>
+  rename(Album = title)
+
+album_data <- album_sentiment |>
+  left_join(album_sales, by = "Album") |>
+  left_join(album_charts, by = "Album")
+```
+This created a data set with the two albums, average sentiment, total sales, and average chart position. 
+
+
+### Plot 5: Sentiment vs Sales
+```{r}
+sales_graph <- ggplot(album_data, aes(x = Album, y = total_sales, fill = avg_sentiment)) +
+  geom_col() +
+  scale_fill_gradient(low = "orchid", high = "pink") +
+  scale_y_continuous(labels = scales::label_comma()) +
+  geom_text(aes(label = format(total_sales, scientific = FALSE)),
+            vjust = 1.5, size = 5) +
+  labs(
+    title = "Album Sales (Lover and Speak Now) with Sentiment",
+    subtitle = "Lover has more positive lyrics but worse sales",
+    x = "Album",
+    y = "Total Sales",
+    fill = "Sentiment"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "right")
+
+sales_graph
+```
+
+This chart looks at the sales by album and is colored by sentiment. I noticed that the sentiment was higher for Lover but the sales were lower.
+
+### Plot 6: Sentiment vs Average Chart Performance
+```{r}
+chart_graph <- ggplot(album_data, aes(x = Album, y = avg_chart_position, fill = avg_sentiment)) +
+  geom_col() +
+  scale_fill_gradient(low = "orchid", high = "pink") +
+  geom_text(aes(label = avg_chart_position),
+            vjust = 1.5, size = 5) +
+  labs(
+    title = "Average Chart Performance by Album with Sentiment",
+    subtitle = "Lover has more positive lyrics and better average chart performance",
+    x = "Album",
+    y = "Average Chart Position", 
+    fill = "Sentiment"
+  ) +
+  theme_minimal() +
+  theme(legend.title = element_text(text = "Sentiment"),
+        legend.position = "right")
+chart_graph
+```
+
+This shows the average chart position based on album and colored by sentiment. Lover had a higher average chart position but this was more recent and a lot more people knew of her music. 
+
+
+### Dashboard
+```{r, warning=FALSE}
+dashboard <- (speaknow_cloud | lover_cloud) /
+  (sent_graph | song_graph) /
+  (sales_graph | chart_graph) +
+  plot_layout(
+    heights = c(1, 1, 1)) +
+  plot_annotation(
+    title = "Taylor Swift Lyric Sentiment: Speak Now and Lover",
+    subtitle = "",
+    caption = "Source: Our World in Data"
+  )
+dashboard
+```
+
+
+This is the dashboard I created.
+
+### Save images
+
+```{r}
+ggsave("speaknow_cloud.png", speaknow_cloud, width = 40, height = 20, units = "cm")
+ggsave("lover_cloud.png", lover_cloud, width = 40, height = 20, units = "cm")
+ggsave("sentimentgraph.png", sent_graph, width = 40, height = 20, units = "cm")
+ggsave("songgraph.png", song_graph, width = 40, height = 20, units = "cm")
+ggsave("salesgraph.png", sales_graph, width = 40, height = 20, units = "cm")
+ggsave("chartgraph.png", chart_graph, width = 40, height = 20, units = "cm")
+ggsave("dashboardsentiment.png", dashboard, width = 40, height = 20, units = "cm")
+```
+
+This is where I saved my plots. 

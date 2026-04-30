@@ -1,0 +1,214 @@
+---
+title: "Renewable Energy Dashboard Midterm 2"
+author: "Isabelle Hennessy"
+date: "2026-04-27"
+output: html_document
+---
+
+```{r setup, include=FALSE, warning = FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(tidyverse)
+library(patchwork)
+library(ggplot2)
+library(maps)
+library(viridis)
+library(countrycode)
+library(ggthemes)
+```
+
+### Data Entry and data cleaning
+
+```{r}
+renewable <- read_csv("https://ourworldindata.org/grapher/renewable-electricity-per-capita.csv")
+glimpse(renewable)
+
+energy <- read_csv("https://ourworldindata.org/grapher/per-capita-energy-use.csv")
+glimpse(energy)
+
+share <- read_csv("https://ourworldindata.org/grapher/share-electricity-renewables.csv")
+glimpse(share)
+
+renewable <- renewable |>
+  mutate(renew_kwh = `Renewable electricity per capita`) |>
+  select(-`Renewable electricity per capita`)
+
+energy <- energy |>
+  mutate(energy_kwh = `Per capita energy consumption`) |>
+  select(-`Per capita energy consumption`)
+
+share <- share |>
+  mutate(renew_share = `Renewables`) |>
+  select(-`Renewables`)
+
+renewable_energy <- renewable |>
+  inner_join(energy, by = c("Entity", "Code", "Year")) |>
+  left_join(share, by = c("Entity", "Code", "Year"))
+```
+
+
+This code read in the data and made the columns have easier names to work with. It also joined the data sets together. 
+
+### Most Recent Year
+```{r}
+latest_year <- max(renewable_energy$Year, na.rm = TRUE)
+
+latest_data <- renewable_energy |>
+  filter(Year == latest_year)
+```
+
+
+This code create a data set for the latest year for each region.
+
+### Plot 1: Renewable Electricity Map
+```{r}
+world_map <- map_data("world")
+
+south_america_map <- world_map |>
+  filter(region %in% c(
+    "Argentina", "Bolivia", "Brazil", "Chile",
+    "Colombia", "Ecuador", "Guyana", "Paraguay",
+    "Peru", "Suriname", "Uruguay", "Venezuela"
+  ))
+
+map_sa <- south_america_map |>
+  left_join(latest_data, by = c("region" = "Entity"))
+
+plot1 <- ggplot(map_sa, aes(x = long, y = lat, group = group, fill = renew_kwh)) +
+  geom_polygon(color = "white", linewidth = 0.2) +
+  scale_fill_viridis_c(na.value = "grey90") +
+  labs(
+    title = "Renewable Electricity Generation Per Capita (2024)",
+    subtitle = "Chile and Brazil show the highest rewnewable energy generation per capita",
+    fill = "kWh per person",
+  ) +
+  annotate("text", x = -50, y = -10, label = "Brazil", size = 5) +
+  annotate("text", x = -75, y = -35, label = "Chile", size = 5) +
+  theme_map() + 
+  coord_map() +
+  theme(
+    plot.title = element_text(size = 18, face = "bold"),
+    plot.subtitle = element_text(size = 14), 
+    legend.position = "bottom"
+  )
+plot1
+```
+
+
+This is a map of the renewable electricity generation in South America. Chile and Brazil show the highest results. 
+
+
+
+### Plot 2: Per-Capita Primary Energy Use
+```{r}
+plot2 <- ggplot(map_sa, aes(x = long, y = lat, group = group, fill = energy_kwh)) +
+  geom_polygon(color = "white", linewidth = 0.2) +
+  scale_fill_viridis_c(na.value = "grey90") +
+  labs(
+    title = "Per Capita Primary Energy Use (2024)",
+    subtitle = "Chile and Venezuela show the highest per-capita energy use",
+    fill = "kWh per person"
+  ) +
+  annotate("text", x = -66, y = 9, label = "Venezuela", size = 5)+
+  annotate("text", x = -75, y = -35, label = "Chile", size = 5) +
+  theme_map() +
+  coord_map() +
+  theme(
+    plot.title = element_text(size = 18, face = "bold"),
+    plot.subtitle = element_text(size = 14), 
+    legend.position = "bottom"
+  )
+plot2
+```
+
+
+This is a map that shows the energy use for the countries in South America. Chile and Venezuela have the highest use. 
+
+
+### Plot 3: Time Series Plot
+```{r}
+south_america <- c(
+  "Argentina", "Brazil", "Colombia", "Chile", "Ecuador", "Peru", "Venezuela")
+time_series <- renewable_energy |>
+  filter(Entity %in% south_america)
+
+plot3 <- ggplot(time_series, aes(x = Year, y = renew_kwh, color = Entity)) +
+  geom_line(linewidth = 1) +
+  labs(title = "Renewable Electricity Generation Per Capita Over Time", 
+       subtitle = "Venezuela shows steeps rise in 2008 and falls after", 
+       x = "Year", 
+       y = "kWh per person", 
+       color = "Country")+
+  scale_color_brewer(palette = "Set1") +
+  annotate("point", x = 2008, y = 3095, size = 3) +
+  annotate("text", x = 2008, y = 3225, label = "Venezuela peak before decline", size = 5)+
+  theme_minimal() +
+ theme(
+    plot.title = element_text(size = 18, face = "bold"),
+    plot.subtitle = element_text(size = 14)
+  )
+plot3
+```
+
+
+This shows a time series graph of the renewable electrcity generation. One thing I noticed was that Venezuela was on the rise for awhile but had a steep decline.
+
+### Plot 4: Scatterplot between Renewable Energy Generation and Total Energy Use
+```{r}
+sa_latest_year <- latest_data |>
+  filter(Entity %in% south_america)
+
+plot4 <- ggplot(sa_latest_year, aes(x = energy_kwh, y = renew_kwh, label = Entity, color = renew_kwh)) +
+  geom_point(size = 3, alpha = 0.7) +
+  geom_text(vjust = -1, size = 3) +
+  labs(
+    title = "Renewable Electricity Generation vs Total Energy Use (2024)", 
+    subtitle = "Chile shows highest energy use and renewable energy generation", 
+    x = "Total Energy Use (kWh per person)", 
+    y = "Renewable Electricity Generation (kWh per person)", 
+    color = "Renewable kWh"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = 18, face = "bold"),
+    plot.subtitle = element_text(size = 14)
+  )
+plot4
+```
+
+
+This is a scatterplot of the renewable electricity generation vs the total usage. Chile was the highest energy user but also generated the most. 
+
+
+### Dashboard
+```{r}
+top_row <- (plot1 + plot_spacer() + plot2) + plot_layout(widths = c(1, 0.2, 1))
+bottom_row <- (plot3 + plot4)
+
+dashboard <- (top_row / bottom_row) +
+  plot_annotation(
+    title = "Renewable Energy and Consumption in South America",
+    caption = "Source: Our World in Data"
+  ) &
+  theme(
+    plot.title = element_text(size = 20, face = "bold"),
+    plot.subtitle = element_text(size = 14),
+    plot.caption = element_text(size = 10)
+  )
+dashboard
+
+```
+
+
+This is the dashboard that connects all of my plots.
+
+### Saving Plots
+```{r}
+ggsave("renew_electricmap.png", plot1, width = 40, height = 20, units = "cm")
+ggsave("energyuse_map.png", plot2, width = 40, height = 20, units = "cm")
+ggsave("timeseries.png", plot3, width = 40, height = 20, units = "cm")
+ggsave("scatterplot.png", plot4, width = 40, height = 20, units = "cm")
+ggsave("dashboardenergy.png", dashboard, width = 40, height = 20, units = "cm")
+```
+
+
+This is where I saved my plots.
